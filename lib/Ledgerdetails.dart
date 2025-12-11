@@ -279,16 +279,17 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
           description.toLowerCase() != 'customer transaction') {
         return description;
       }
-      // Payment In (isCredit = true) = Customer Payment (money coming in)
-      // Payment Out (isCredit = false) = Customer Credit (money going out as credit)
-      return isCredit ? 'Customer Payment' : 'Customer Credit';
+      // Payment IN = DEBIT (isCredit = false) = Customer Debit (money coming in) = GREEN
+      // Payment OUT = CREDIT (isCredit = true) = Customer Credit (money going out) = RED
+      return isCredit ? 'Customer Credit' : 'Customer Debit';
     }
 
     // For General transactions - show professional label instead of repeating name
     if (transactionType == 'General') {
       // Ignore generic descriptions like "Petrol", "Rent", etc.
-      // Just show the transaction type
-      return isCredit ? 'General Credit' : 'General Expense';
+      // Payment IN = DEBIT (isCredit = false) = General Debit (money coming in)
+      // Payment OUT = CREDIT (isCredit = true) = General Credit (money going out)
+      return isCredit ? 'General Credit' : 'General Debit';
     }
 
     return description.isNotEmpty ? description : 'Transaction';
@@ -493,7 +494,16 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
     final double amount = (data['amount'] ?? 0).toDouble();
     final createdAt = (data['createdAt'] as Timestamp).toDate();
 
-    final statusColor = isCredit ? Colors.green : Colors.red;
+    // Payment IN = DEBIT (isCredit = false) = GREEN
+    // Payment OUT = CREDIT (isCredit = true) = RED
+    final statusColor = isCredit ? Colors.red : Colors.green;
+    
+    // Check if transaction has a bill
+    final hasBill = data['billPhotoUrl'] != null &&
+        data['billPhotoUrl'].toString().isNotEmpty;
+    
+    // Debug: Verify the logic
+    debugPrint('Transaction: $title, isCredit: $isCredit, Color: ${isCredit ? "RED" : "GREEN"}, Subtitle: $subtitle');
 
     return GestureDetector(
       // Allow long press for both admin and employee
@@ -532,9 +542,11 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                     ),
                   ),
                   child: Icon(
+                    // Payment IN (isCredit=false) = money coming in = arrow up
+                    // Payment OUT (isCredit=true) = money going out = arrow down
                     isCredit
-                        ? Icons.keyboard_arrow_up
-                        : Icons.keyboard_arrow_down,
+                        ? Icons.keyboard_arrow_down
+                        : Icons.keyboard_arrow_up,
                     color: statusColor,
                     size: isLandscape ? 12 : 14,
                   ),
@@ -544,15 +556,29 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: isLandscape ? 14.5 : 15.5,
-                          color: Colors.black87,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: isLandscape ? 14.5 : 15.5,
+                                color: Colors.black87,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
+                          ),
+                          if (hasBill) ...[
+                            SizedBox(width: isLandscape ? 5 : 6),
+                            Icon(
+                              Icons.description,
+                              size: isLandscape ? 15 : 17,
+                              color: Colors.purple[600],
+                            ),
+                          ],
+                        ],
                       ),
                       SizedBox(height: isLandscape ? 2 : 3),
                       Text(
@@ -597,11 +623,9 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
     DocumentSnapshot doc,
     Map<String, dynamic> data,
   ) {
-    // Check if ledger is closed
-    if (_isLedgerClosed) {
-      _showLedgerClosedDialog();
-      return;
-    }
+    // ✅ Allow admins to edit/delete even when ledger is closed
+    // Only block adding new transactions when ledger is closed
+    // (Check removed - admins can now edit/delete closed ledger transactions)
 
     final title = _getTransactionTitle(data);
     final amount = (data['amount'] ?? 0).toDouble();
@@ -665,7 +689,9 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color: (isCredit ? Colors.green : Colors.red)
+                          // Payment IN = DEBIT (isCredit = false) = GREEN
+                          // Payment OUT = CREDIT (isCredit = true) = RED
+                          color: (isCredit ? Colors.red : Colors.green)
                               .withOpacity(0.1),
                           borderRadius: BorderRadius.circular(8),
                         ),
@@ -673,12 +699,13 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
+                              // Payment IN (isCredit=false) = add icon, Payment OUT (isCredit=true) = remove icon
                               isCredit
-                                  ? Icons.add_circle_outline
-                                  : Icons.remove_circle_outline,
+                                  ? Icons.remove_circle_outline
+                                  : Icons.add_circle_outline,
                               color: isCredit
-                                  ? Colors.green[700]
-                                  : Colors.red[700],
+                                  ? Colors.red[700]
+                                  : Colors.green[700],
                               size: 16,
                             ),
                             const SizedBox(width: 8),
@@ -687,8 +714,8 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 color: isCredit
-                                    ? Colors.green[700]
-                                    : Colors.red[700],
+                                    ? Colors.red[700]
+                                    : Colors.green[700],
                                 fontSize: 14,
                               ),
                             ),
@@ -882,10 +909,11 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                 child: Row(
                   children: [
                     Icon(
+                      // Payment IN (isCredit=false) = add icon, Payment OUT (isCredit=true) = remove icon
                       isCredit
-                          ? Icons.add_circle_outline
-                          : Icons.remove_circle_outline,
-                      color: isCredit ? Colors.green[700] : Colors.red[700],
+                          ? Icons.remove_circle_outline
+                          : Icons.add_circle_outline,
+                      color: isCredit ? Colors.red[700] : Colors.green[700],
                       size: 18,
                     ),
                     const SizedBox(width: 8),
@@ -894,7 +922,9 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 16,
-                        color: isCredit ? Colors.green[700] : Colors.red[700],
+                        // Payment IN = DEBIT (isCredit = false) = GREEN
+                        // Payment OUT = CREDIT (isCredit = true) = RED
+                        color: isCredit ? Colors.red[700] : Colors.green[700],
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -1036,11 +1066,15 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
           .toDouble();
 
       // Calculate new balance by removing the deleted transaction's impact
+      // Payment IN = DEBIT (isCredit = false) = subtracts from balance, so removing it adds back
+      // Payment OUT = CREDIT (isCredit = true) = adds to balance, so removing it subtracts
       double newBalance = currentClosingBalance;
       if (isCredit) {
-        newBalance -= amount; // Remove credit impact
+        // Payment OUT (CREDIT) added to balance, so subtract it when deleting
+        newBalance -= amount;
       } else {
-        newBalance += amount; // Remove debit impact
+        // Payment IN (DEBIT) subtracted from balance, so add it back when deleting
+        newBalance += amount;
       }
 
       // Update ledger document in the batch
@@ -1133,7 +1167,9 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color: (isCredit ? Colors.green : Colors.red)
+                          // Payment IN = DEBIT (isCredit = false) = GREEN
+                          // Payment OUT = CREDIT (isCredit = true) = RED
+                          color: (isCredit ? Colors.red : Colors.green)
                               .withOpacity(0.1),
                           borderRadius: BorderRadius.circular(8),
                         ),
@@ -1141,12 +1177,13 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
+                              // Payment IN (isCredit=false) = add icon, Payment OUT (isCredit=true) = remove icon
                               isCredit
-                                  ? Icons.add_circle_outline
-                                  : Icons.remove_circle_outline,
+                                  ? Icons.remove_circle_outline
+                                  : Icons.add_circle_outline,
                               color: isCredit
-                                  ? Colors.green[700]
-                                  : Colors.red[700],
+                                  ? Colors.red[700]
+                                  : Colors.green[700],
                               size: 16,
                             ),
                             const SizedBox(width: 8),
@@ -1155,8 +1192,8 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 color: isCredit
-                                    ? Colors.green[700]
-                                    : Colors.red[700],
+                                    ? Colors.red[700]
+                                    : Colors.green[700],
                                 fontSize: 14,
                               ),
                             ),
@@ -1300,9 +1337,11 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
               ),
             ],
           ),
-          content: const Text(
-            'This ledger has been closed and locked. You cannot add, edit, or delete transactions in a closed ledger.',
-            style: TextStyle(fontSize: 15),
+          content: Text(
+            _isEmployeeLogin
+                ? 'This ledger has been closed and locked. You cannot add new transactions to a closed ledger. However, you can still view transactions and bills.'
+                : 'This ledger has been closed. As an admin, you can still add, edit, or delete transactions even when the ledger is closed.',
+            style: const TextStyle(fontSize: 15),
           ),
           actions: [
             TextButton(
@@ -1321,7 +1360,9 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
   /// Handle add transaction button press
   void _handleAddTransaction() {
     if (!mounted) return;
-    if (_isLedgerClosed) {
+    // Admin can add transactions even when ledger is closed
+    // Employee cannot add transactions when ledger is closed
+    if (_isLedgerClosed && _isEmployeeLogin) {
       _showLedgerClosedDialog();
     } else {
       Navigator.push(
@@ -1337,6 +1378,220 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
           _fetchLedgerByDate();
         }
       });
+    }
+  }
+
+  /// Show dialog to edit closing balance (Admin only, when ledger is closed)
+  void _showEditClosingBalanceDialog() {
+    if (_ledgerRef == null || _ledgerData == null) return;
+
+    final currentClosingBalance = (_ledgerData!['closingBalance'] ?? 0).toDouble();
+    final TextEditingController amountController = TextEditingController(
+      text: currentClosingBalance.toStringAsFixed(2),
+    );
+
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.edit_outlined, color: Color(0xFF4285F4), size: 24),
+              SizedBox(width: 12),
+              Text(
+                'Edit Closing Balance',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter the new closing balance amount:',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.grey[50],
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.grey[200]!),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      'Current: ',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.grey[700],
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      '₹${NumberFormat('#,##,##0.00').format(currentClosingBalance)}',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.green[700],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: amountController,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'New Closing Balance',
+                  hintText: 'Enter amount',
+                  prefixText: '₹ ',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: Color(0xFF4285F4), width: 2),
+                  ),
+                ),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'This will update the closing balance across all pages.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Colors.orange[700],
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey[700],
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final amountText = amountController.text.trim().replaceAll(',', '');
+                final newAmount = double.tryParse(amountText);
+                
+                if (newAmount == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Please enter a valid amount'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+
+                Navigator.pop(context);
+                _updateClosingBalanceManually(newAmount);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF4285F4),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text(
+                'Update',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Update closing balance manually (Admin only, for closed ledgers)
+  Future<void> _updateClosingBalanceManually(double newClosingBalance) async {
+    if (_ledgerRef == null) return;
+
+    try {
+      // Show loading
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                  ),
+                ),
+                SizedBox(width: 12),
+                Text('Updating closing balance...'),
+              ],
+            ),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+
+      // Update the ledger document
+      await _ledgerRef!.update({
+        'closingBalance': newClosingBalance,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      // Refresh ledger data
+      await _fetchLedgerByDate();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.check_circle_outline, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(
+                  'Closing balance updated to ₹${NumberFormat('#,##,##0.00').format(newClosingBalance)}',
+                ),
+              ],
+            ),
+            backgroundColor: Colors.green[600],
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error updating closing balance: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error updating closing balance: $e'),
+            backgroundColor: Colors.red[600],
+          ),
+        );
+      }
     }
   }
 
@@ -1436,14 +1691,14 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
     );
   }
 
-  Future<void> _saveAndShowPdf(pw.Document pdf, String fileName) async {
+  Future<void> _saveAndShowPdfBytes(Uint8List pdfBytes, String fileName) async {
     final output = await getTemporaryDirectory();
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final fullName = '${fileName}_$timestamp.pdf';
     final filePath = '${output.path}/$fullName';
 
     final file = File(filePath);
-    await file.writeAsBytes(await pdf.save());
+    await file.writeAsBytes(pdfBytes);
     debugPrint('PDF saved to: $filePath');
     _showFileOptionsDialog(filePath, 'PDF');
   }
@@ -1456,6 +1711,7 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
       final opening = (_ledgerData?['openingBalance'] ?? 0).toDouble();
       final closing = (_ledgerData?['closingBalance'] ?? 0).toDouble();
       final saleValue = (_ledgerData?['saleValue'] ?? 0).toDouble();
+      final cashOut = (_ledgerData?['cashOut'] ?? 0).toDouble();
 
       // ✅ Sort transactions by createdAt in memory before passing to export
       final List<Map<String, dynamic>> transactions = docs
@@ -1479,18 +1735,19 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
       });
 
       // ✅ CALL generateLedgerPDF WITH isLedgerClosed PARAMETER
-      final pdf = PDFExportService.generateLedgerPDF(
+      final pdfBytes = await PDFExportService.generateLedgerPDF(
         date: widget.date,
         shopName: _selectedShopName ?? 'Shop',
         openingBalance: opening,
         closingBalance: closing,
         saleValue: saleValue,
+        cashOut: cashOut,
         transactions: transactions,
         isLedgerClosed: _isLedgerClosed, // ✅ ADD THIS LINE - Pass ledger status
       );
 
-      await _saveAndShowPdf(
-        pdf,
+      await _saveAndShowPdfBytes(
+        pdfBytes,
         'ledger_${_selectedShopCollection}_$ledgerDate',
       );
     } catch (e) {
@@ -1531,13 +1788,15 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
         }
       });
 
-      // ✅ CALL generateLedgerExcel WITH isLedgerClosed PARAMETER (MATCHING PDF)
+      // ✅ CALL generateLedgerExcel WITH isLedgerClosed AND cashOut PARAMETER (MATCHING PDF)
+      final cashOut = (_ledgerData?['cashOut'] ?? 0).toDouble(); // Read cashOut
       final excelFile = ExcelExportService.generateLedgerExcel(
         date: widget.date,
         shopName: _selectedShopName ?? 'Shop',
         openingBalance: opening,
         closingBalance: closing,
         saleValue: saleValue,
+        cashOut: cashOut, // Pass cashOut
         transactions: transactions,
         isLedgerClosed: _isLedgerClosed, // ✅ ADD THIS LINE - Pass ledger status
       );
@@ -1705,35 +1964,34 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
         ),
         actions: [
           IconButton(
+            icon: Icon(Icons.lock_outline, size: isLandscape ? 22 : 24),
+            tooltip: "Close Ledger",
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => CloseLedgerScreen(
+                    date: widget.date,
+                    shopCollection: _selectedShopCollection,
+                  ),
+                ),
+              ).then((_) {
+                if (mounted) {
+                  _fetchLedgerByDate();
+                }
+              });
+            },
+          ),
+          IconButton(
             icon: Icon(Icons.add_circle_outline, size: isLandscape ? 24 : 26),
-            tooltip: _isLedgerClosed
+            tooltip: (_isLedgerClosed && _isEmployeeLogin)
                 ? "Cannot add - Ledger is closed"
                 : "Add Transaction",
             onPressed: _ledgerRef == null ? null : _handleAddTransaction,
-            color: _isLedgerClosed
+            color: (_isLedgerClosed && _isEmployeeLogin)
                 ? Colors.white.withOpacity(0.4)
                 : Colors.white,
           ),
-          if (!_isEmployeeLogin)
-            IconButton(
-              icon: Icon(Icons.lock_outline, size: isLandscape ? 22 : 24),
-              tooltip: "Close Ledger",
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => CloseLedgerScreen(
-                      date: widget.date,
-                      shopCollection: _selectedShopCollection,
-                    ),
-                  ),
-                ).then((_) {
-                  if (mounted) {
-                    _fetchLedgerByDate();
-                  }
-                });
-              },
-            ),
           SizedBox(width: isLandscape ? 12 : 8),
         ],
       ),
@@ -1896,6 +2154,8 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                         final data = d.data();
                         final bool isCredit = data['isCredit'] ?? false;
                         final double amt = (data['amount'] ?? 0).toDouble();
+                        // Payment IN = DEBIT (isCredit = false) → adds to totalDebit
+                        // Payment OUT = CREDIT (isCredit = true) → adds to totalCredit
                         if (isCredit) {
                           totalCredit += amt;
                         } else {
@@ -1903,7 +2163,11 @@ class _LedgerDetailsScreenState extends State<LedgerDetailsScreen>
                         }
                       }
 
-                      final newClosing = opening + totalCredit - totalDebit;
+                      // ✅ CORRECT FORMULA: Closing Balance = Opening - Payment IN + Payment OUT
+                      // Payment IN = DEBIT = subtracts from balance
+                      // Payment OUT = CREDIT = adds to balance
+                      // Which is: Opening - Debit + Credit
+                      final newClosing = opening - totalDebit + totalCredit;
                       _updateClosingBalance(newClosing);
 
                       return Container(

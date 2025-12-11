@@ -2,9 +2,11 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:intl/intl.dart';
 import 'dart:typed_data';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'font_loader.dart';
-import 'tamil_to_tanglish.dart';
 
 class PDFExportService {
   /// Get Tamil font - uses TamilFontLoader if available, otherwise null
@@ -33,15 +35,122 @@ class PDFExportService {
     }
   }
 
-  static pw.Document generateLedgerPDF({
+  /// Generate PDF - PRIMARY: Uses cloud function, FALLBACK: Local generation
+  /// Cloud function (index.js) is the primary method for PDF generation
+  /// Local generation (this method) is used as backup if cloud function fails
+  static Future<Uint8List> generateLedgerPDF({
     required DateTime date,
     required String shopName,
     required double openingBalance,
     required double closingBalance,
     required double saleValue,
+    required double cashOut,
     required List<Map<String, dynamic>> transactions,
     required bool isLedgerClosed,
-  }) {
+  }) async {
+    // ✅ PRIMARY: Try cloud function first
+    try {
+      debugPrint('🔄 Attempting to generate PDF via cloud function...');
+      final pdfBytes = await _generatePDFViaCloudFunction(
+        date: date,
+        shopName: shopName,
+        openingBalance: openingBalance,
+        closingBalance: closingBalance,
+        saleValue: saleValue,
+        cashOut: cashOut,
+        transactions: transactions,
+        isLedgerClosed: isLedgerClosed,
+      );
+      debugPrint('✅ PDF generated successfully via cloud function');
+      return pdfBytes;
+    } catch (e) {
+      debugPrint('⚠️ Cloud function failed, falling back to local generation: $e');
+      // ✅ FALLBACK: Use local generation if cloud function fails
+      return _generatePDFLocally(
+        date: date,
+        shopName: shopName,
+        openingBalance: openingBalance,
+        closingBalance: closingBalance,
+        saleValue: saleValue,
+        cashOut: cashOut,
+        transactions: transactions,
+        isLedgerClosed: isLedgerClosed,
+      );
+    }
+  }
+
+  /// ✅ PRIMARY METHOD: Generate PDF via cloud function
+  static Future<Uint8List> _generatePDFViaCloudFunction({
+    required DateTime date,
+    required String shopName,
+    required double openingBalance,
+    required double closingBalance,
+    required double saleValue,
+    required double cashOut,
+    required List<Map<String, dynamic>> transactions,
+    required bool isLedgerClosed,
+  }) async {
+    try {
+      final functions = FirebaseFunctions.instance;
+      final callable = functions.httpsCallable('generateLedgerPDF');
+
+      // Prepare transaction data for cloud function
+      // Convert Timestamp objects to maps for JSON serialization
+      final transactionsData = transactions.map((t) {
+        final Map<String, dynamic> tx = Map<String, dynamic>.from(t);
+        
+        // Convert Timestamp to map format for cloud function
+        if (tx['createdAt'] != null) {
+          final ts = tx['createdAt'];
+          if (ts is Timestamp) {
+            tx['createdAt'] = {
+              '_seconds': ts.seconds,
+              '_nanoseconds': ts.nanoseconds,
+            };
+          }
+        }
+        
+        return tx;
+      }).toList();
+
+      // Call cloud function
+      final result = await callable.call({
+        'date': date.toIso8601String(),
+        'shopName': shopName,
+        'openingBalance': openingBalance,
+        'closingBalance': closingBalance,
+        'saleValue': saleValue,
+        'cashOut': cashOut,
+        'transactions': transactionsData,
+        'isLedgerClosed': isLedgerClosed,
+      });
+
+      // Extract PDF base64 from response
+      final responseData = result.data as Map<String, dynamic>;
+      if (responseData['success'] == true && responseData['pdfBase64'] != null) {
+        final pdfBase64 = responseData['pdfBase64'] as String;
+        final pdfBytes = base64Decode(pdfBase64);
+        return Uint8List.fromList(pdfBytes);
+      } else {
+        throw Exception('Cloud function returned error: ${responseData['message'] ?? 'Unknown error'}');
+      }
+    } catch (e) {
+      debugPrint('❌ Cloud function error: $e');
+      rethrow; // Re-throw to trigger fallback
+    }
+  }
+
+  /// ✅ FALLBACK METHOD: Generate PDF locally (backup)
+  static Future<Uint8List> _generatePDFLocally({
+    required DateTime date,
+    required String shopName,
+    required double openingBalance,
+    required double closingBalance,
+    required double saleValue,
+    required double cashOut,
+    required List<Map<String, dynamic>> transactions,
+    required bool isLedgerClosed,
+  }) async {
     // Verify Tamil fonts are loaded before generating PDF
     if (TamilFontLoader.tamilRegular == null) {
       debugPrint('⚠️ WARNING: Tamil fonts not initialized! PDF may not render Tamil correctly.');
@@ -50,9 +159,10 @@ class PDFExportService {
     final pdf = pw.Document();
     final ledgerDate = DateFormat('dd-MMM-yyyy').format(date);
 
-    // ✅ If ledger is NOT closed, set closing balance and sales value to 0
+    // ✅ If ledger is NOT closed, set closing balance, sales value, and cash out to 0
     final double finalClosingBalance = isLedgerClosed ? closingBalance : 0.0;
     final double finalSaleValue = isLedgerClosed ? saleValue : 0.0;
+    final double finalCashOut = isLedgerClosed ? cashOut : 0.0;
 
     // ✅ Create transaction list with opening balance as first row
     final List<Map<String, dynamic>> allTransactions = [
@@ -76,6 +186,8 @@ class PDFExportService {
           'time': time, // ✅ Add time field
           'particulars': _getParticulars(t),
           'type': _getTransactionTypeDisplay(t),
+          // Payment IN = DEBIT (isCredit = false) → amount in debit column
+          // Payment OUT = CREDIT (isCredit = true) → amount in credit column
           'debit': !isCredit ? amount : 0.0,
           'credit': isCredit ? amount : 0.0,
         };
@@ -107,6 +219,21 @@ class PDFExportService {
       totalDebit += finalSaleValue;
     }
 
+    // ✅ CONDITIONAL: Add CASH OUT ROW only if finalCashOut > 0
+    if (finalCashOut > 0) {
+      allTransactions.add({
+        'date': '',
+        'time': '', // ✅ Add empty time
+        'particulars': 'CASH OUT',
+        'type': '',
+        'debit': 0.0,
+        'credit': finalCashOut,
+      });
+
+      // ✅ Add CASH OUT to totals
+      totalCredit += finalCashOut;
+    }
+
     // ✅ Add CLOSING BALANCE row (in CREDIT column) - BEFORE GRAND TOTAL
     // Show 0 if ledger not closed, else show actual closing balance
     allTransactions.add({
@@ -118,7 +245,7 @@ class PDFExportService {
       'credit': finalClosingBalance,
     });
 
-    // ✅ ADD CLOSING BALANCE TO TOTAL CREDIT FOR GRAND TOTAL CALCULATION
+    // ✅ ADD CLOSING BALANCE AND CASH OUT TO TOTAL CREDIT FOR GRAND TOTAL CALCULATION
     double grandTotalCredit = totalCredit + finalClosingBalance;
 
     // ✅ Add GRAND TOTAL row (AFTER CLOSING BALANCE)
@@ -155,22 +282,23 @@ class PDFExportService {
           return pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              // Header with Tamil to Tanglish conversion
+              // Header with pure Tamil support
               pw.Center(
                 child: pw.Column(
                   children: [
                     pw.Text(
-                      _containsTamilCharacters(shopName)
-                          ? TamilToTanglish.convertAdvanced(shopName).toUpperCase()
-                          : shopName.toUpperCase(),
+                      shopName.toUpperCase(), // Pure Tamil text - no conversion
                       style: pw.TextStyle(
                         fontSize: 16,
                         fontWeight: pw.FontWeight.bold,
+                        font: _containsTamilCharacters(shopName) 
+                            ? _getTamilFont(bold: true) 
+                            : null, // Use Tamil font if contains Tamil
                       ),
                     ),
                     pw.SizedBox(height: 4),
                     pw.Text(
-                      'Ledger Report - Date: $ledgerDate | Time: ${DateFormat('HH:mm').format(DateTime.now())}',
+                      'Ledger Report - Date: $ledgerDate',
                       style: const pw.TextStyle(fontSize: 12),
                     ),
                   ],
@@ -248,6 +376,7 @@ class PDFExportService {
                     final creditAmount = tx['credit'] as double;
                     final isGrandTotal = tx['particulars'] == 'GRAND TOTAL';
                     final isSalesValue = tx['particulars'] == 'SALES VALUE';
+                    final isCashOut = tx['particulars'] == 'CASH OUT';
                     final isOpeningBalance =
                         tx['particulars'] == 'Opening Balance';
                     final isBalanceDifference =
@@ -262,6 +391,7 @@ class PDFExportService {
                       decoration:
                           (isGrandTotal ||
                               isSalesValue ||
+                              isCashOut ||
                               isOpeningBalance ||
                               isBalanceDifference ||
                               isClosingBalance)
@@ -278,6 +408,7 @@ class PDFExportService {
                               fontWeight:
                                   (isGrandTotal ||
                                       isSalesValue ||
+                                      isCashOut ||
                                       isBalanceDifference ||
                                       isClosingBalance)
                                   ? pw.FontWeight.bold
@@ -293,6 +424,7 @@ class PDFExportService {
                           bold:
                               isGrandTotal ||
                               isSalesValue ||
+                              isCashOut ||
                               isOpeningBalance ||
                               isBalanceDifference ||
                               isClosingBalance,
@@ -303,11 +435,12 @@ class PDFExportService {
                           bold:
                               isGrandTotal ||
                               isSalesValue ||
+                              isCashOut ||
                               isBalanceDifference ||
                               isClosingBalance,
                         ),
                         // ✅ CREDIT COLUMN
-                        isClosingBalance
+                        (isClosingBalance || isCashOut)
                             ? pw.Container(
                                 padding: const pw.EdgeInsets.all(6),
                                 child: pw.Text(
@@ -326,7 +459,7 @@ class PDFExportService {
                                     ? 'Rs ${NumberFormat('#,##,##0.00').format(creditAmount)}'
                                     : '',
                                 align: pw.TextAlign.center,
-                                bold: isGrandTotal || isSalesValue,
+                                bold: isGrandTotal || isSalesValue || isCashOut,
                               ),
                         // ✅ DEBIT COLUMN - Balance Difference with color coding
                         isBalanceDifference
@@ -358,6 +491,7 @@ class PDFExportService {
                                 bold:
                                     isGrandTotal ||
                                     isSalesValue ||
+                                    isCashOut ||
                                     isClosingBalance ||
                                     isOpeningBalance,
                               ),
@@ -410,7 +544,8 @@ class PDFExportService {
       ),
     );
 
-    return pdf;
+    // Convert PDF document to bytes
+    return await pdf.save();
   }
 
   // Helper functions
@@ -440,8 +575,8 @@ class PDFExportService {
     return text;
   }
 
-  /// ✅ Build PDF cell with Tamil to Tanglish conversion
-  /// Converts Tamil text to Tanglish (English transliteration) for PDF rendering
+  /// ✅ Build PDF cell with pure Tamil support
+  /// Uses Tamil fonts for Tamil text, no conversion
   static pw.Widget _buildPDFCellWithTamil(
     String text, {
     bool bold = false,
@@ -449,22 +584,23 @@ class PDFExportService {
     int maxLines = 1,
   }) {
     final isTamil = _containsTamilCharacters(text);
-    
-    // Convert Tamil to Tanglish for PDF rendering
-    final displayText = isTamil ? TamilToTanglish.convertAdvanced(text) : text;
-    
-    if (isTamil) {
-      debugPrint('✅ Converting Tamil to Tanglish: "$text" → "$displayText"');
+    final tamilFont = isTamil ? _getTamilFont(bold: bold) : null;
+
+    // Warn if Tamil text detected but font not available
+    if (isTamil && tamilFont == null) {
+      debugPrint('⚠️ WARNING: Tamil text detected but Tamil font not loaded: "$text"');
+      debugPrint('   Make sure TamilFontLoader.initializeFonts() is called in main()');
     }
 
-    // Use default font for Tanglish (English) text
+    // Use Tamil font for Tamil text, default font for English
     return pw.Container(
       padding: const pw.EdgeInsets.all(6),
       child: pw.Text(
-        displayText,
+        text, // Pure Tamil text - no conversion
         style: pw.TextStyle(
           fontSize: 9,
           fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+          font: tamilFont, // Use Tamil font if available (null = default font)
         ),
         textAlign: align,
         maxLines: maxLines,
@@ -482,30 +618,33 @@ class PDFExportService {
     return tamilRegex.hasMatch(text);
   }
 
-  /// Build PDF cell with automatic Tamil to Tanglish conversion
-  /// Automatically detects Tamil characters and converts to Tanglish
+  /// Build PDF cell with pure Tamil support
+  /// Uses Tamil fonts for Tamil text, no conversion
   static pw.Widget _buildPDFCell(
     String text, {
     bool bold = false,
     pw.TextAlign align = pw.TextAlign.left,
     int maxLines = 1,
   }) {
-    // Check if text contains Tamil characters and convert to Tanglish
+    // Check if text contains Tamil characters and use Tamil font
     final isTamil = _containsTamilCharacters(text);
-    final displayText = isTamil ? TamilToTanglish.convertAdvanced(text) : text;
-    
-    if (isTamil) {
-      debugPrint('✅ Converting Tamil to Tanglish: "$text" → "$displayText"');
+    final tamilFont = isTamil ? _getTamilFont(bold: bold) : null;
+
+    // Warn if Tamil text detected but font not available
+    if (isTamil && tamilFont == null) {
+      debugPrint('⚠️ WARNING: Tamil text detected but Tamil font not loaded: "$text"');
+      debugPrint('   Make sure TamilFontLoader.initializeFonts() is called in main()');
     }
 
-    // Use default font for Tanglish (English) text
+    // Use Tamil font for Tamil text, default font for English
     return pw.Container(
       padding: const pw.EdgeInsets.all(6),
       child: pw.Text(
-        displayText,
+        text, // Pure Tamil text - no conversion
         style: pw.TextStyle(
           fontSize: 9,
           fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+          font: tamilFont, // Use Tamil font if available (null = default font)
         ),
         textAlign: align,
         maxLines: maxLines,
@@ -552,7 +691,7 @@ class PDFExportService {
   }
 
   /// Get particulars (customer name or ledger name) from transaction
-  /// Note: Tamil text will be automatically converted to Tanglish in PDF via _buildPDFCellWithTamil
+  /// Note: Tamil text will be rendered using Tamil fonts in PDF via _buildPDFCellWithTamil
   static String _getParticulars(Map<String, dynamic> transaction) {
     final customerName = transaction['customerName']?.toString() ?? '';
     final ledgerName = transaction['ledgerName']?.toString() ?? '';
@@ -564,6 +703,8 @@ class PDFExportService {
 
   static String _getTransactionTypeDisplay(Map<String, dynamic> transaction) {
     final isCredit = transaction['isCredit'] == true;
-    return isCredit ? 'Payment In' : 'Payment Out';
+    // Payment IN = DEBIT (isCredit = false) → "Payment In"
+    // Payment OUT = CREDIT (isCredit = true) → "Payment Out"
+    return isCredit ? 'Payment Out' : 'Payment In';
   }
 }

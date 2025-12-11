@@ -198,7 +198,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           'thisMonthBalance': thisMonthBalance,
           'avgDailyBalance': totalDays > 0
               ? totalClosingBalance / totalDays
-              : 0,
+              : 0.0,
           'profitLoss': totalClosingBalance - totalOpeningBalance,
           'openLedgers': openLedgers,
           'closedLedgers': closedLedgers,
@@ -261,7 +261,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           'totalOpeningAmount': totalOpeningAmount,
           'avgOpeningAmount': totalCustomers > 0
               ? totalOpeningAmount / totalCustomers
-              : 0,
+              : 0.0,
         };
         _topCustomers = customers.take(5).toList();
       });
@@ -636,15 +636,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         const SizedBox(height: 8),
         _buildMetricCard(
           label: 'Current Balance',
-          value: _formatCurrency(_ledgerStats['currentBalance'] ?? 0),
+          value: _formatCurrency((_ledgerStats['currentBalance'] ?? 0).toDouble()),
           subtitle: 'Latest ledger balance',
         ),
         const SizedBox(height: 8),
         _buildMetricCard(
           label: 'Total Profit/Loss',
-          value: (_ledgerStats['profitLoss'] ?? 0) >= 0
-              ? '+${_formatCurrency(_ledgerStats['profitLoss'] ?? 0)}'
-              : '-${_formatCurrency((_ledgerStats['profitLoss'] ?? 0).abs())}',
+          value: ((_ledgerStats['profitLoss'] ?? 0) as num).toDouble() >= 0
+              ? '+${_formatCurrency(((_ledgerStats['profitLoss'] ?? 0) as num).toDouble())}'
+              : '-${_formatCurrency(((_ledgerStats['profitLoss'] ?? 0) as num).toDouble().abs())}',
           subtitle: 'Total closing - opening balance',
         ),
         const SizedBox(height: 8),
@@ -689,13 +689,13 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         const SizedBox(height: 8),
         _buildMetricCard(
           label: 'Total Opening Amounts',
-          value: _formatCurrency(_customerStats['totalOpeningAmount'] ?? 0),
+          value: _formatCurrency((_customerStats['totalOpeningAmount'] ?? 0).toDouble()),
           subtitle: 'Sum of all customer opening amounts',
         ),
         const SizedBox(height: 8),
         _buildMetricCard(
           label: 'Average Opening Amount',
-          value: _formatCurrency(_customerStats['avgOpeningAmount'] ?? 0),
+          value: _formatCurrency((_customerStats['avgOpeningAmount'] ?? 0).toDouble()),
           subtitle: 'Per customer average',
         ),
         if (_topCustomers.isNotEmpty) ...[
@@ -768,7 +768,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     ),
                   ),
                   Text(
-                    _formatCurrency(customer['openingAmount']),
+                    _formatCurrency((customer['openingAmount'] as num).toDouble()),
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
@@ -796,22 +796,22 @@ class _AnalyticsPageState extends State<AnalyticsPage>
       children: [
         _buildMetricCard(
           label: 'This Month Credits',
-          value: _formatCurrency(_transactionStats['monthCredit'] ?? 0),
+          value: _formatCurrency((_transactionStats['monthCredit'] ?? 0).toDouble()),
           subtitle:
               '${_transactionStats['monthTransactions'] ?? 0} transactions',
         ),
         const SizedBox(height: 8),
         _buildMetricCard(
           label: 'This Month Debits',
-          value: _formatCurrency(_transactionStats['monthDebit'] ?? 0),
+          value: _formatCurrency((_transactionStats['monthDebit'] ?? 0).toDouble()),
           subtitle: 'Monthly outflows',
         ),
         const SizedBox(height: 8),
         _buildMetricCard(
           label: 'Monthly Net Flow',
-          value: (_transactionStats['monthNetFlow'] ?? 0) >= 0
-              ? '+${_formatCurrency(_transactionStats['monthNetFlow'] ?? 0)}'
-              : '-${_formatCurrency((_transactionStats['monthNetFlow'] ?? 0).abs())}',
+          value: ((_transactionStats['monthNetFlow'] ?? 0) as num).toDouble() >= 0
+              ? '+${_formatCurrency(((_transactionStats['monthNetFlow'] ?? 0) as num).toDouble())}'
+              : '-${_formatCurrency(((_transactionStats['monthNetFlow'] ?? 0) as num).toDouble().abs())}',
           subtitle: 'This month performance',
         ),
         const SizedBox(height: 16),
@@ -852,17 +852,20 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
+                      // Payment IN = DEBIT (isCredit = false) = GREEN (money coming in)
+                      // Payment OUT = CREDIT (isCredit = true) = RED (money going out)
                       color: isCredit
-                          ? const Color(0xFF388E3C).withOpacity(0.1)
-                          : const Color(0xFFD32F2F).withOpacity(0.1),
+                          ? const Color(0xFFD32F2F).withOpacity(0.1)
+                          : const Color(0xFF388E3C).withOpacity(0.1),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Center(
                       child: Icon(
-                        isCredit ? Icons.add : Icons.remove,
+                        // Payment IN (isCredit=false) = add icon, Payment OUT (isCredit=true) = remove icon
+                        isCredit ? Icons.remove : Icons.add,
                         color: isCredit
-                            ? const Color(0xFF388E3C)
-                            : const Color(0xFFD32F2F),
+                            ? const Color(0xFFD32F2F)
+                            : const Color(0xFF388E3C),
                         size: 18,
                       ),
                     ),
@@ -893,13 +896,16 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     ),
                   ),
                   Text(
-                    '${isCredit ? '+' : '-'}${_formatCurrency(amount.toDouble())}',
+                    // Payment IN (isCredit=false) = +, Payment OUT (isCredit=true) = -
+                    '${isCredit ? '-' : '+'}${_formatCurrency(amount.toDouble())}',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
+                      // Payment IN = DEBIT (isCredit = false) = GREEN
+                      // Payment OUT = CREDIT (isCredit = true) = RED
                       color: isCredit
-                          ? const Color(0xFF388E3C)
-                          : const Color(0xFFD32F2F),
+                          ? const Color(0xFFD32F2F)
+                          : const Color(0xFF388E3C),
                     ),
                   ),
                 ],
@@ -922,14 +928,14 @@ class _AnalyticsPageState extends State<AnalyticsPage>
       children: [
         _buildMetricCard(
           label: 'Average Daily Balance',
-          value: _formatCurrency(_ledgerStats['avgDailyBalance'] ?? 0),
+          value: _formatCurrency((_ledgerStats['avgDailyBalance'] ?? 0).toDouble()),
           subtitle: 'Per day average closing balance',
         ),
         const SizedBox(height: 8),
         _buildMetricCard(
           label: 'This Month Activity',
           value: '${_ledgerStats['thisMonthDays'] ?? 0} Days',
-          subtitle: _formatCurrency(_ledgerStats['thisMonthBalance'] ?? 0),
+          subtitle: _formatCurrency((_ledgerStats['thisMonthBalance'] ?? 0).toDouble()),
         ),
         const SizedBox(height: 8),
         _buildMetricCard(
@@ -1366,9 +1372,11 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
+                          // Payment IN = DEBIT (isCredit = false) = GREEN
+                          // Payment OUT = CREDIT (isCredit = true) = RED
                           color: isCredit
-                              ? const Color(0xFF388E3C)
-                              : const Color(0xFFD32F2F),
+                              ? const Color(0xFFD32F2F)
+                              : const Color(0xFF388E3C),
                         ),
                       ),
                       if (createdAt != null)

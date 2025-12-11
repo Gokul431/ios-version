@@ -48,6 +48,7 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
   bool _loadingCustomers = true;
   List<Map<String, dynamic>> _customers = [];
   double _outstandingAmount = 0.0;
+  double _openingBalance = 0.0;
 
   // Bill photo
   File? _selectedImage;
@@ -122,6 +123,7 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
         _loadingCustomers = false;
         _selectedCustomerId = null;
         _outstandingAmount = 0.0;
+        _openingBalance = 0.0;
       });
     } catch (e) {
       debugPrint('Error loading customers: $e');
@@ -157,10 +159,12 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
         final amount = (data['amount'] ?? 0).toDouble();
         final isCredit = data['isCredit'] ?? false;
 
+        // Payment IN = DEBIT (isCredit = false) → money received from customer → REDUCE outstanding (subtract)
+        // Payment OUT = CREDIT (isCredit = true) → money given to customer → INCREASE outstanding (add)
         if (isCredit) {
-          totalPaymentIn += amount;
-        } else {
           totalPaymentOut += amount;
+        } else {
+          totalPaymentIn += amount;
         }
       }
 
@@ -175,7 +179,10 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
           .toDouble();
 
       setState(() {
+        // ✅ CORRECT FORMULA: Outstanding = Opening - Payment IN + Payment OUT
+        // Payment IN reduces what customer owes, Payment OUT increases what customer owes
         _outstandingAmount = openingAmount - totalPaymentIn + totalPaymentOut;
+        _openingBalance = openingAmount;
       });
     } catch (e) {
       debugPrint('Error loading outstanding amount: $e');
@@ -448,8 +455,16 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
         description = _transactionDetailsController.text;
       }
 
+      // Calculate isCredit based on new logic
+      // Payment IN = DEBIT (isCredit = false)
+      // Payment OUT = CREDIT (isCredit = true)
+      final isCredit = _ledgerPaymentType == LedgerPaymentType.paymentOut;
+      
       debugPrint(
         'Saving: Amount=$amount, Ledger=$finalLedgerName, Shop=$shopCollection, Photo=${billPhotoUrl != null ? "Yes" : "No"}',
+      );
+      debugPrint(
+        'Payment Type: ${_ledgerPaymentType == LedgerPaymentType.paymentIn ? "Payment IN" : "Payment OUT"}, isCredit=$isCredit',
       );
 
       // Save customer transaction if it's a customer transaction
@@ -463,7 +478,9 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
             .add({
               'amount': amount,
               'description': description,
-              'isCredit': _ledgerPaymentType == LedgerPaymentType.paymentIn,
+              // Payment IN = DEBIT (isCredit = false)
+              // Payment OUT = CREDIT (isCredit = true)
+              'isCredit': isCredit,
               'ledgerDate': ledgerDate,
               'createdAt': FieldValue.serverTimestamp(),
               if (billPhotoUrl != null) 'billPhotoUrl': billPhotoUrl,
@@ -486,7 +503,9 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
             'amount': amount,
             'description': description,
             'ledgerName': finalLedgerName,
-            'isCredit': _ledgerPaymentType == LedgerPaymentType.paymentIn,
+            // Payment IN = DEBIT (isCredit = false)
+            // Payment OUT = CREDIT (isCredit = true)
+            'isCredit': isCredit,
             'transactionType': _customerLedgerType == CustomerLedgerType.yes
                 ? 'Customer'
                 : 'General',
@@ -688,7 +707,7 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
                     ),
                     const SizedBox(height: 16),
                     _buildOptionCard(
-                      title: 'General Expense',
+                      title: 'General Transaction',
                       subtitle: 'Other business expenses or income',
                       icon: Icons.business,
                       isSelected: _customerLedgerType == CustomerLedgerType.no,
@@ -864,48 +883,79 @@ class _CreateTransactionScreenState extends State<CreateTransactionScreen> {
                         ),
                       const SizedBox(height: 24),
                       if (_selectedCustomerId != null) ...[
-                        Container(
+                        // Outstanding Amount Card - Dynamic color based on amount
+                        // Positive amount (customer owes us) = RED
+                        // Negative amount (we owe customer) = GREEN
+                        Builder(
+                          builder: (context) {
+                            final bool isPositive = _outstandingAmount >= 0;
+                            final Color primaryColor = isPositive
+                                ? Colors.red[700]!
+                                : Colors.green[700]!;
+                            final Color backgroundColor = isPositive
+                                ? Colors.red[50]!
+                                : Colors.green[50]!;
+                            final Color borderColor = isPositive
+                                ? Colors.red[200]!
+                                : Colors.green[200]!;
+                            final Color iconBackgroundColor = isPositive
+                                ? Colors.red[100]!
+                                : Colors.green[100]!;
+
+                            return Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: _outstandingAmount < 0
-                                ? Colors.red[50]
-                                : Colors.green[50],
-                            borderRadius: BorderRadius.circular(10),
+                                color: backgroundColor,
+                            borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: _outstandingAmount < 0
-                                  ? Colors.red[200]!
-                                  : Colors.green[200]!,
+                                  color: borderColor,
+                              width: 1.5,
                             ),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Row(
                             children: [
-                              Text(
-                                'Outstanding: ₹${NumberFormat('#,##,##0.00').format(_outstandingAmount.abs())}',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: _outstandingAmount < 0
-                                      ? Colors.red[700]
-                                      : Colors.green[700],
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                      color: iconBackgroundColor,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(
+                                  Icons.account_balance_wallet,
+                                      color: primaryColor,
+                                  size: 18,
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _outstandingAmount < 0
-                                    ? 'Customer overpaid'
-                                    : 'Customer owes you',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: _outstandingAmount < 0
-                                      ? Colors.red[600]
-                                      : Colors.green[600],
-                                  fontWeight: FontWeight.w500,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Outstanding Amount',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: Colors.grey[700],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '₹${NumberFormat('#,##,##0.00').format(_outstandingAmount.abs())}',
+                                      style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.bold,
+                                            color: primaryColor,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
+                            );
+                          },
                         ),
                       ],
                     ] else ...[
