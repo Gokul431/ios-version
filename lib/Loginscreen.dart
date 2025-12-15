@@ -417,22 +417,33 @@ class _LoginScreenState extends State<LoginScreen>
         phoneNumber: formattedPhone,
         verificationCompleted: (PhoneAuthCredential credential) async {
           // Auto-verification completed
-          await _signInWithCredential(credential);
+          try {
+            await _signInWithCredential(credential);
+          } catch (e) {
+            debugPrint('Error in verificationCompleted: $e');
+            if (mounted) {
+              setState(() => _isLoading = false);
+            }
+          }
         },
         verificationFailed: (FirebaseAuthException e) {
           debugPrint('Verification failed: ${e.message}');
-          _showErrorSnackBar('Failed to send OTP: ${e.message}');
-          setState(() => _isLoading = false);
+          if (mounted) {
+            _showErrorSnackBar('Failed to send OTP: ${e.message}');
+            setState(() => _isLoading = false);
+          }
         },
         codeSent: (String verificationId, int? resendToken) {
-          setState(() {
-            _verificationId = verificationId;
-            _resendToken = resendToken;
-            _otpSent = true;
-            _phoneNumber = formattedPhone;
-            _isLoading = false;
-          });
-          _showSuccessSnackBar('OTP sent to $formattedPhone');
+          if (mounted) {
+            setState(() {
+              _verificationId = verificationId;
+              _resendToken = resendToken;
+              _otpSent = true;
+              _phoneNumber = formattedPhone;
+              _isLoading = false;
+            });
+            _showSuccessSnackBar('OTP sent to $formattedPhone');
+          }
         },
         codeAutoRetrievalTimeout: (String verificationId) {
           _verificationId = verificationId;
@@ -483,8 +494,10 @@ class _LoginScreenState extends State<LoginScreen>
       
       if (adminData == null) {
         await FirebaseAuth.instance.signOut();
-        _showErrorSnackBar('Admin account not found');
-        setState(() => _isLoading = false);
+        if (mounted) {
+          _showErrorSnackBar('Admin account not found');
+          setState(() => _isLoading = false);
+        }
         return;
       }
 
@@ -502,23 +515,36 @@ class _LoginScreenState extends State<LoginScreen>
       if (mounted) {
         _showSuccessSnackBar('Welcome, $username!');
 
-        Navigator.pushReplacement(
-          context,
-          PageRouteBuilder(
-            pageBuilder: (context, animation, secondaryAnimation) =>
-                const LedgerListScreen(),
-            transitionsBuilder:
-                (context, animation, secondaryAnimation, child) {
-              return FadeTransition(opacity: animation, child: child);
-            },
-            transitionDuration: const Duration(milliseconds: 400),
-          ),
-        );
+        try {
+          Navigator.pushReplacement(
+            context,
+            PageRouteBuilder(
+              pageBuilder: (context, animation, secondaryAnimation) =>
+                  const LedgerListScreen(),
+              transitionsBuilder:
+                  (context, animation, secondaryAnimation, child) {
+                return FadeTransition(opacity: animation, child: child);
+              },
+              transitionDuration: const Duration(milliseconds: 400),
+            ),
+          );
+        } catch (navError) {
+          debugPrint('Navigation error: $navError');
+          // If navigation fails, reset loading state
+          if (mounted) {
+            setState(() => _isLoading = false);
+          }
+        }
+      } else {
+        // If widget is not mounted, reset loading state
+        setState(() => _isLoading = false);
       }
     } catch (e) {
       debugPrint('Error signing in: $e');
-      _showErrorSnackBar('Error signing in: $e');
-      setState(() => _isLoading = false);
+      if (mounted) {
+        _showErrorSnackBar('Error signing in: $e');
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -1004,6 +1030,15 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Widget _buildClientOTPLoginView() {
+    // Safeguard: If OTP was sent but loading is still true, reset it
+    if (_otpSent && _isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+        }
+      });
+    }
+    
     return SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1017,6 +1052,7 @@ class _LoginScreenState extends State<LoginScreen>
                 _phoneNumberController.clear();
                 _otpController.clear();
                 _verificationId = null;
+                _isLoading = false; // Reset loading when going back
               });
             },
             child: Row(

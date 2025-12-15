@@ -816,3 +816,9 @@ exports.generateLedgerPDF = functions.https.onCall(async (data, context) => {
     );
   }
 });
+
+// Export OTP functions
+const otpFunctions = require('./otp');
+exports.sendOTP = otpFunctions.sendOTP;
+exports.verifyOTP = otpFunctions.verifyOTP;
+exports.resendOTP = otpFunctions.resendOTP;
